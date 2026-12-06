@@ -34,7 +34,7 @@ const ChordChanges = (() => {
     });
   }
 
-  function tracker(sampleRate, fftSize) {
+  function createAttackTracker(sampleRate, fftSize, {minimumAge, repeats, riseRatio}) {
     const bin = sampleRate / fftSize;
     const lowBin = Math.ceil(70 / bin);
     const highBin = Math.floor(480 / bin);
@@ -47,9 +47,9 @@ const ChordChanges = (() => {
       let energy = 0;
       for (let i = lowBin; i <= highBin; i++) energy += 10 ** (spectrum[i] / 10);
       const level = Math.sqrt(energy);
-      if (time - lastRise >= 0.14 && level > Math.max(0.0014,background * 2.2,background + 0.0008)) {
+      if (time - lastRise >= 0.14 && level > Math.max(0.0014,background * riseRatio,background + 0.0008)) {
         const onset = time - fftSize / (2 * sampleRate);
-        pending = {time:onset, chord:null, repeats:0};
+        pending = {time:onset, value:null, count:0};
         lastRise = time;
       }
       // Release slowly to prevent individual strings of one strum from becoming new attacks.
@@ -57,12 +57,12 @@ const ChordChanges = (() => {
       if (pending && time - pending.time > 0.55) pending = null;
     }
 
-    function identify(time, chord) {
-      if (!pending || time - pending.time < 0.13) return null;
-      pending.repeats = chord === pending.chord ? pending.repeats + 1 : 1;
-      pending.chord = chord;
-      if (!chord || pending.repeats < 3) return null;
-      const event = {time:pending.time,chord};
+    function identify(time, value) {
+      if (!pending || time - pending.time < minimumAge) return null;
+      pending.count = value === pending.value ? pending.count + 1 : 1;
+      pending.value = value;
+      if (value === null || pending.count < repeats) return null;
+      const event = {time:pending.time,value};
       pending = null;
       return event;
     }
@@ -70,5 +70,13 @@ const ChordChanges = (() => {
     return {listen,identify};
   }
 
-  return {sets,presets,beats,minTempo,maxTempo,tail,defaultTempo,score,tracker};
+  function tracker(sampleRate,fftSize) {
+    const {listen,identify} = createAttackTracker(sampleRate,fftSize,{minimumAge:0.13,repeats:3,riseRatio:2.2});
+    return {listen,identify(time,chord) {
+      const match = identify(time,chord);
+      return match && {time:match.time,chord:match.value};
+    }};
+  }
+
+  return {sets,presets,beats,minTempo,maxTempo,tail,defaultTempo,score,tracker,createAttackTracker};
 })();

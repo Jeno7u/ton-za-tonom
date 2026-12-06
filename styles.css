@@ -563,3 +563,14 @@ body:has(.metro-dock:not([hidden])) .footer { margin-bottom: 68px; }
   .path-status { grid-column: 2; text-align: left; }
   .course-extras .section-heading, .reading-route > .section-heading { align-items: start; }
 }
+
+.audio-check { display: grid; gap: .75rem; margin-bottom: 1rem; }
+.audio-check > p { max-width: 70ch; }
+.audio-check h2 { font-size: clamp(1.5rem,3vw,2rem); }
+.audio-check input[type="number"] { display: block; width: 7rem; margin-top: .25rem; padding: .38rem .55rem; background: var(--surface); color: var(--ink); border: 1px solid var(--edge); border-radius: 6px; font: inherit; }
+.guitar-input-meter { display: grid; gap: .35rem; max-width: 24rem; }
+.guitar-input-meter meter { width: 100%; height: .85rem; }
+#input-test-heard { font-weight: 720; min-height: 1.4em; }
+#input-test-heard:empty { display: none; }
+.reading-bar-result > ol { flex-basis: 100%; padding-left: 1.35rem; }
+.reading-bar-result > ol > li { display: list-item; padding: .18rem 0; border: 0; }

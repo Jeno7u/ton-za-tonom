@@ -36,6 +36,7 @@ function changesPage() {
     <div class="actions">${busy ? btn("changes-stop","Остановить",{cls:"button primary",symbol:"stop"}) :
       btn("changes-start","Играть с проверкой",{cls:"button lime",symbol:"mic"}) + btn("changes-rehearse","Репетиция без проверки",{cls:"button subtle"}) +
       (pair ? btn("changes-back","Вся последовательность",{cls:"button subtle"}) : "")}</div>
+    ${!busy ? `<p>${link("audio-check","Проверить аудиовход и поправку времени","breadcrumb")}${inputOffset() ? " · "+formatOffset(inputOffset()) : ""}</p>` : ""}
     ${!busy ? `<div class="changes-options">${btn("changes-example","Послушать круг",{cls:"button subtle",symbol:"sound"})}
       <label><input id="changes-auto" type="checkbox" ${progress.changeAutoTempo ? "checked" : ""}> Прибавлять 5 уд/мин после чистого раунда</label></div>` : ""}
     <p id="changes-status" class="tuner-status${message ? " has-error" : ""}" role="status">${message ||
@@ -106,7 +107,7 @@ async function startChanges(listen) {
   metronome.stop();
   silence();
   const chords = changesChords();
-  const take = {listen,attacks:[],start:Infinity};
+  const take = {listen,attacks:[],start:Infinity,correction:inputOffset()/1000};
   Object.assign(drill,{take,phase:listen ? "opening" : "playing",report:null,message:""});
   render();
   if (listen) {
@@ -155,5 +156,6 @@ async function startChanges(listen) {
 function receiveChangeAttack(reading) {
   const {take,phase} = changePractice;
   if (phase !== "playing" || !take?.listen || !reading?.chord || !Number.isFinite(reading.time)) return;
-  if (reading.time >= take.start - 0.45) take.attacks.push(reading);
+  const time = reading.time-take.correction;
+  if (time >= take.start - 0.45) take.attacks.push({...reading,time});
 }

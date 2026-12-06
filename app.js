@@ -69,6 +69,7 @@ const coreGroups = [
 const coreModules = coreGroups.flatMap(([,group]) => group);
 const extraModules = ["power","pentbox","blues"].map(id => byId[id]);
 const modes = [
+  { id:"read-score", title:"Читай и играй", icon:"note", color:"lilac", detail:"Сыграй два такта по нотам на гитаре. Проверь высоту и попадание в долю." },
   { id:"live-note", title:"Сыграй ноту на грифе", icon:"mic", color:"green", detail:"Сыграй ноту в любой октаве. После верного ответа появится следующая." },
   { id:"changes", title:"Смена аккордов под метроном", icon:"intervals", color:"lilac", detail:"Сыграй четыре такта и узнай, на каких сменах попал в первую долю." },
   { id:"live-chord", title:"Сыграй аккорд", icon:"guitar", color:"peach", detail:"Сыграй открытый аккорд одним ударом. Аудиовход услышит его и даст следующее задание." },
@@ -81,12 +82,12 @@ const modes = [
 ];
 const defaults = {
   mode:"movable", xp:0, solved:0, streak:0, best:0, completed:[], readingCompleted:[], quickEarned:false, muted:false,
-  volume:50, bpm:90, beats:4, division:1, accent:true, audioDevice:"", changeBests:{}, changeAutoTempo:false,
+  volume:50, bpm:90, beats:4, division:1, accent:true, audioDevice:"", inputOffsets:[], changeBests:{}, changeAutoTempo:false,
 };
 function readProgress() {
   let data;
   try { data = JSON.parse(localStorage.getItem(key)); } catch {}
-  const result = { ...defaults, completed:[], readingCompleted:[], changeBests:{} };
+  const result = { ...defaults, completed:[], readingCompleted:[], inputOffsets:[], changeBests:{} };
   if (!data || typeof data !== "object") return result;
   for (const name of ["xp","solved","streak","best"]) {
     if (Number.isSafeInteger(data[name]) && data[name] >= 0) result[name] = data[name];
@@ -103,6 +104,10 @@ function readProgress() {
     }
   }
   if (typeof data.audioDevice === "string") result.audioDevice = data.audioDevice;
+  if (Array.isArray(data.inputOffsets)) {
+    result.inputOffsets = data.inputOffsets.filter(item => item && typeof item.device === "string"
+      && Number.isInteger(item.offset) && item.offset >= minInputOffset && item.offset <= maxInputOffset);
+  }
   if (data.mode === "fixed") result.mode = "fixed";
   if (Number.isInteger(data.volume)) result.volume = Math.max(0,Math.min(100,data.volume));
   if (Number.isInteger(data.bpm)) result.bpm = Math.max(30,Math.min(240,data.bpm));
@@ -135,7 +140,7 @@ function route() {
   if (page === "lesson" && Object.hasOwn(byId,id)) return { page, id };
   if (page === "lab" && ["scale","chord","shapes","tuning"].includes(id)) return { page, id };
   if (page === "play" && modes.some(mode => mode.id === id)) return { page, id };
-  return { page: ["practice","lab","progress","metronome"].includes(page) ? page : "course" };
+  return { page: ["practice","lab","progress","metronome","audio-check"].includes(page) ? page : "course" };
 }
 
 function btn(action, text, { cls = "button", symbol, value, extra = "" } = {}) {
@@ -170,7 +175,7 @@ function say(message) {
 
 function updateHeader(current) {
   const course = current.page === "course" || current.page === "lesson";
-  const practice = current.page === "practice" || current.page === "play";
+  const practice = current.page === "practice" || current.page === "play" || current.page === "audio-check";
   for (const item of document.querySelectorAll("[data-nav]")) {
     const active = item.dataset.nav === "course" ? course : item.dataset.nav === "practice" ? practice : current.page === item.dataset.nav;
     if (active) item.setAttribute("aria-current", "page");
@@ -194,7 +199,8 @@ function render({ focus = false, preserve = false } = {}) {
   updateHeader(current);
   if (current.page === "lesson") main.innerHTML = lessonPage(byId[current.id]);
   else if (current.page === "reading") main.innerHTML = current.id ? readingLessonPage(ReadingCourse.byId[current.id]) : readingHome();
-  else if (current.page === "play") main.innerHTML = playPage(current.id);
+  else if (current.page === "audio-check") main.innerHTML = audioCheckPage();
+  else if (current.page === "play") main.innerHTML = current.id === "read-score" ? readingPlayPage() : playPage(current.id);
   else if (current.page === "practice") main.innerHTML = practicePage();
   else if (current.page === "lab") main.innerHTML = labPage();
   else if (current.page === "metronome") main.innerHTML = metronomePage();
@@ -203,6 +209,7 @@ function render({ focus = false, preserve = false } = {}) {
   syncVolume();
   syncMetronomeDock(current.page);
   syncAudioCapture();
+  syncReadingPractice();
   const instrument = main.querySelector(".piano-wrap,.fret-scroll");
   if (instrument && instrumentScroll !== undefined) instrument.scrollLeft = instrumentScroll;
   if (focus) {
@@ -807,6 +814,15 @@ function syncAudioCapture() {
   menuStatus.textContent = discoveryError || (finding ? "Проверяю доступные входы…"
     : !hasNames ? "Чтобы увидеть названия устройств, разреши доступ к аудиовходам." : "");
 
+  if (route().page === "audio-check") {
+    syncInputCheck();
+    return;
+  }
+  if (route().id === "read-score" && scorePractice.run && phase === "error") {
+    stopReadingPractice(error);
+    render();
+    return;
+  }
   if (isChangesPage()) {
     const start = main.querySelector('[data-action="changes-start"]');
     if (start) start.disabled = finding;
@@ -845,12 +861,14 @@ function syncAudioCapture() {
 }
 
 const tuner = Tuner.create(syncAudioCapture, reading => {
-  if (isChangesPage()) receiveChangeAttack(reading);
+  if (route().page === "audio-check") receiveInputTest(reading);
+  else if (route().id === "read-score") receiveReadingAttack(reading);
+  else if (isChangesPage()) receiveChangeAttack(reading);
   else {
     paintTunerPitch(reading);
     receivePracticePitch(reading);
   }
-}, progress.audioDevice);
+}, progress.audioDevice, paintInputLevel);
 
 function syncMetronomeDock(page) {
   const dock = document.getElementById("metro-dock");
@@ -1134,6 +1152,25 @@ document.addEventListener("click", event => {
   } else if (action === "stop-sample") {
     stopLessonPlayback();
     return;
+  } else if (action === "check-input-note" || action === "check-input-chord" || action === "input-calibrate") {
+    void startInputTest(action === "check-input-chord" ? "chord" : "note",action === "input-calibrate");
+    return;
+  } else if (action === "check-input-stop") {
+    stopInputTest();
+  } else if (action === "input-apply") {
+    if (inputCheck.proposal === null) return;
+    saveInputOffset(inputCheck.proposal);
+    Object.assign(inputCheck,{proposal:null,message:"",timingMessage:""});
+  } else if (action === "reading-untimed" || action === "reading-timed") {
+    void startReadingPractice(action === "reading-timed");
+    return;
+  } else if (action === "reading-stop") {
+    stopReadingPractice();
+  } else if (action === "reading-repeat") {
+    Object.assign(scorePractice,{part:number,report:null,message:""});
+    render();
+    main.querySelector('[data-action="reading-timed"]')?.focus({preventScroll:true});
+    return;
   } else if (action === "discover-inputs") {
     void tuner.discover(true);
     return;
@@ -1227,11 +1264,31 @@ document.addEventListener("input", event => {
 document.addEventListener("change", event => {
   if (event.target.id === "audio-input") {
     const device = event.target.value;
+    if (scorePractice.run) stopReadingPractice("Аудиовход изменён. Запусти фрагмент снова.");
+    if (route().page === "audio-check") stopInputTest("",false);
     if (changePractice.take?.listen) {
       stopChanges("Аудиовход изменён. Запусти раунд снова.");
       renderChangesControls();
     }
     tuner.select(device);
+    if (route().page === "audio-check" || route().id === "read-score") render({preserve:true});
+    return;
+  }
+  if (event.target.id === "manual-offset") {
+    if (!inputCheck.calibration && event.target.value !== "" && event.target.checkValidity()) {
+      saveInputOffset(Number(event.target.value));
+      Object.assign(inputCheck,{proposal:null,message:"",timingMessage:""});
+    } else toast("Введи целое число от −250 до +350 мс.");
+    render();
+    document.getElementById("manual-offset")?.focus({preventScroll:true});
+    return;
+  }
+  if (event.target.id === "reading-play-part" || event.target.id === "reading-play-bpm") {
+    if (scorePractice.run) return;
+    const field = event.target.id === "reading-play-part" ? "part" : "bpm";
+    Object.assign(scorePractice,{[field]:Number(event.target.value),report:null,message:""});
+    render();
+    document.getElementById(event.target.id)?.focus({preventScroll:true});
     return;
   }
   if (event.target.id === "score-part" || event.target.id === "score-loop") {
@@ -1290,6 +1347,8 @@ window.addEventListener("hashchange", () => {
   const current = route();
   stopLessonPlayback();
   stopChanges();
+  stopReadingPractice();
+  stopInputTest("",false);
   if (current.page === "play" && current.id === "changes" && current.preset !== changePractice.preset) setChangePreset(current.preset);
   tuner.stop();
   if (current.page === "lab") {
@@ -1300,12 +1359,18 @@ window.addEventListener("hashchange", () => {
   for (const panel of audioPopovers) panel.open = false;
   render({focus:true});
 });
-window.addEventListener("pagehide", () => { stopLessonPlayback(); stopChanges(); tuner.stop(); metronome.leave(); silence(); });
+window.addEventListener("pagehide", () => {
+  stopLessonPlayback(); stopChanges(); stopReadingPractice(); stopInputTest("",false);
+  tuner.stop(); metronome.leave(); silence();
+});
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) return;
   stopLessonPlayback();
-  if (changePractice.phase !== "idle") {
-    stopChanges("Раунд остановлен при переключении вкладки.");
+  if (changePractice.phase !== "idle" || scorePractice.run || inputCheck.test) {
+    const message = "Проверка остановлена при переключении вкладки.";
+    stopChanges(message);
+    stopReadingPractice(message);
+    if (inputCheck.test) stopInputTest(message);
     render();
   }
   if (["listening","loading"].includes(tuner.state.phase)) tuner.stop();

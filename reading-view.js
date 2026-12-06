@@ -54,6 +54,7 @@ function readingLessonPage(lesson) {
         ${btn("score-demo","Послушать",{cls:"button lime",symbol:"sound"})}
         ${btn("score-guide","Играть под щелчки",{cls:"button subtle"})}
         ${btn("stop-sample","Остановить",{cls:"button subtle"})}
+        ${lesson.id === "first-piece" ? link("play/read-score","Сыграть 2 такта с проверкой","button primary","mic") : ""}
       </div>
       <p class="score-status" id="score-status" role="status">В режиме игры под щелчки первый такт — отсчёт. Дальше сыграй ноты сам.</p>
       <details class="tab-key"><summary>Подсказка по струнам и ладам</summary><ol class="score-positions">
