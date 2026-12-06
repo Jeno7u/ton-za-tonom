@@ -59,15 +59,12 @@ const modules = [
     facts: ["В до мажоре I–IV–V–I звучит как C–F–G–C. При переносе аккорда на октаву его функция сохраняется.", "В мажоре трезвучие VI ступени минорное, поэтому его записывают строчной цифрой vi. В до мажоре I–V–vi–IV — это C–G–Am–F."],
     sample: { label: "Каденция V–I в до мажоре", root: 60, kind: "major", notes: [67,71,74,72,76,79], groups: [[67,71,74],[72,76,79]] } },
   ...guitarCourse.lessons,
+  ...FullCourse.lessons,
 ];
 const byId = Object.fromEntries(modules.map(module => [module.id, module]));
-const coreGroups = [
-  ["Ноты и слух",["notes","intervals","scales"]],
-  ["Аккорды и ритм",["chords","open","rhythm","changes"]],
-  ["Гармония на гитаре",["degrees","progression"]],
-].map(([title,ids]) => [title,ids.map(id => byId[id])]);
+const coreGroups = FullCourse.groups.map(group => [group.title,group.ids.map(id => byId[id])]);
 const coreModules = coreGroups.flatMap(([,group]) => group);
-const extraModules = ["power","pentbox","blues"].map(id => byId[id]);
+const extraModules = FullCourse.extraIds.map(id => byId[id]);
 const modes = [
   { id:"read-score", title:"Читай и играй", icon:"note", color:"lilac", detail:"Сыграй два такта по нотам на гитаре. Проверь высоту и попадание в долю." },
   { id:"live-note", title:"Сыграй ноту на грифе", icon:"mic", color:"green", detail:"Сыграй ноту в любой октаве. После верного ответа появится следующая." },
@@ -308,18 +305,18 @@ function coursePage() {
   </section>
   <div class="dashboard">
     <section class="course-list" aria-labelledby="course-title">
-      <div class="section-heading"><div><h2 id="course-title">Основной маршрут</h2><p>Обязательные темы по порядку. Любой урок можно открыть для повторения.</p></div>${courseMeter(done,coreModules.length,"тем")}</div>
-      ${coreGroups.map(([title,group]) => `<section class="course-group"><h3>${title}</h3>
+      <div class="section-heading"><div><h2 id="course-title">Основной маршрут</h2><p>${coreModules.length} тем в четырёх этапах. От первого чистого звука до своего аккомпанемента и мелодии.</p></div>${courseMeter(done,coreModules.length,"тем")}</div>
+      ${coreGroups.map(([title,group],i) => `<section class="course-group"><div class="stage-heading"><h3>${title}</h3><span>${completedIn(group)} / ${group.length}</span></div><p class="stage-outcome">${FullCourse.groups[i].outcome}</p>
         ${pathCards(group,{ordered:coreModules,completed:progress.completed,href:"lesson",next})}</section>`).join("")}
       <section class="course-extras" aria-labelledby="course-extras-title">
-        <div class="section-heading"><div><h2 id="course-extras-title">Дополнительные темы</h2><p>На потом. Возвращайся сюда, когда захочешь играть риффы, импровизировать или разобрать блюз.</p></div>${courseMeter(completedIn(extraModules),extraModules.length,"тем")}</div>
+        <div class="section-heading"><div><h2 id="course-extras-title">Дополнительные темы</h2><p>На потом. Выбирай после подходящей темы основного маршрута. Риффы, блюз, лады и собственная композиция.</p></div>${courseMeter(completedIn(extraModules),extraModules.length,"тем")}</div>
         ${pathCards(extraModules,{ordered:[],completed:progress.completed,href:"lesson"})}
       </section>
     </section>
     <aside class="course-side">
       <section class="panel course-reading">
         <span class="tile-icon lilac">${icon("note",22)}</span>
-        <h2>Чтение с нотного стана</h2><p>От трёх открытых струн до первой пьесы. Можно проходить параллельно с основным курсом.</p>
+        <h2>Чтение с нотного стана</h2><p>20 уроков от открытых струн до 16-тактового этюда. Можно проходить параллельно с основным курсом.</p>
         <div>${link("reading","Открыть курс чтения","button primary")}</div>
       </section>
       <section class="quick" aria-labelledby="quick-title">
@@ -381,7 +378,8 @@ function lessonTasks(id) {
       choice("Куда приходит последовательность G–C в до мажоре?",["Из I в IV","Из IV в V","Из V в I"],2,"G — доминанта, C — тоника."),
     ],
   };
-  return data[id] ?? guitarCourse.tasks(id);
+  const tasks = data[id] ?? guitarCourse.tasks(id) ?? FullCourse.tasks(id);
+  return tasks.concat(FullCourse.extraTasks[id]?.() ?? []);
 }
 
 function chordTask(root, kind) {
@@ -442,7 +440,7 @@ function taskView(session) {
     const href = reading ? "reading" : "lesson";
     return `<section class="panel result">
       <span class="tile-icon green">${icon("star",24)}</span>
-      <h2>${session.lesson ? "Тема пройдена" : "Раунд завершён"}</h2>
+      <h2>${session.lesson ? "Задания темы пройдены" : "Раунд завершён"}</h2>
       <p>Решено ${session.correct} из ${session.tasks.length}. С первой попытки — ${session.clean}.</p>
       <div class="actions">${next ? link(href+"/"+next.id,"Следующая тема","button primary") : link(reading ? "reading" : session.lesson ? "course" : "practice",session.lesson ? "К курсу" : "К тренировкам","button primary")}${btn("restart","Повторить",{cls:"button subtle"})}</div>
     </section>`;
@@ -462,13 +460,13 @@ function taskView(session) {
     <div class="exercise-header"><p class="eyebrow">ЗАДАНИЕ ${session.index+1} ИЗ ${session.tasks.length}</p>${workMeter(session)}</div>
     <h2 id="exercise-title">${task.prompt}</h2>
     ${task.notation ? Staff.render(task.notation,{picked:staffFret && !picked ? task.addresses[session.selected.length] : -1}) : ""}
-    ${staffFret ? `<p>Выбери лад в первой позиции, включая открытые струны. Важна точная октава. <b>Выбрано ${session.selected.length} из ${task.answer.length}.</b></p>` : ""}
+    ${staffFret ? `<p>${task.positionGuide ?? "Выбери лад в первой позиции, включая открытые струны."} Важна точная октава. <b>Выбрано ${session.selected.length} из ${task.answer.length}.</b></p>` : ""}
     ${task.audio ? `<div class="listen-block">${btn("listen","Послушать интервал",{cls:"button lime",symbol:"sound"})}<span>Можно повторять сколько угодно.</span></div>` : ""}
     ${task.choices ? `<div class="choices" role="group" aria-label="Варианты ответа">${task.choices.map((option,i) => btn("choose",option,{ cls:"choice", value:i, extra:`aria-pressed="${session.selected[0] === i}" ${session.solved ? "disabled" : ""}`})).join("")}</div>` : ""}
     ${noteInputs ? `<p>${task.type === "chord" ? "Выбери три разные ноты на любых струнах. Порядок свободный." : "Начни с тоники в любой октаве. Каждая следующая нота должна звучать выше предыдущей."}</p>${noteChips(session.selected.map(Guitar.pitch),context,task.answer.length)}` : ""}
     ${shape ? '<p>На каждой звучащей струне выбери один лад. Для открытой струны нажми 0, остальные оставь без отметки.</p>' : ""}
-    ${noteInputs || shape || staffFret || task.type === "fret" ? fretboard({context,selected:session.selected,action:"answer-fret",disabled:session.solved,lastFret:shape || staffFret ? 4 : 12,showNames:noteInputs,marks:noteInputs && session.hint ? task.answer : [],
-      positions:shape && session.hint ? Guitar.positions(task.shape) : []}) : ""}
+    ${noteInputs || shape || staffFret || task.type === "fret" ? fretboard({context,selected:session.selected,action:"answer-fret",disabled:session.solved,lastFret:staffFret || shape ? (task.lastFret ?? 4) : 12,showNames:noteInputs,marks:noteInputs && session.hint ? task.answer : [],
+      positions:shape && session.hint ? (task.positions ?? Guitar.positions(task.shape)) : []}) : ""}
     ${session.hint && !session.solved ? `<p class="hint">${hint}</p>` : ""}
     ${feedback(session.feedback)}
     <div class="actions">
@@ -505,7 +503,7 @@ function lessonPage(module) {
   const sample = module.sample;
   const core = coreModules.indexOf(module);
   const position = core >= 0 ? "Основной маршрут · шаг "+(core+1)+" из "+coreModules.length : "Дополнительная тема";
-  const drill = guitarCourse.practice[module.id];
+  const drill = guitarCourse.practice[module.id] ?? FullCourse.practice[module.id];
   const context = { root:sample.root, scale:scales[sample.kind], names:sample.stacked ? chordSpellings(sample.root,sample.kind) : {} };
   return `<div class="inner-page">
     <a class="breadcrumb" href="#course">Все темы</a>
@@ -525,6 +523,8 @@ function lessonPage(module) {
       <div class="actions">${drill.tempo ? btn("lesson-tempo",metronome.active ? "Остановить метроном" : "Метроном · "+drill.tempo+" уд/мин",{cls:"button lime",value:drill.tempo}) : ""}
         ${link(drill.link[0],drill.link[1],"button subtle")}</div>
     </section>
+    <section class="panel lesson-readiness"><h2>Перед переходом дальше</h2><p>${drill.check}</p>
+      <p>Проверь это на гитаре после заданий. Если движение или ритм пока не получается, повтори один короткий участок медленнее.</p></section>
     ${taskView(session)}
   </div>`;
 }
@@ -1005,17 +1005,17 @@ function review(session) {
   const task = session.tasks[session.index];
   const selected = session.selected;
   const pitches = task.type === "scale" || task.type === "chord" ? selected.map(Guitar.pitch) : [];
-  const wrongNote = task.type === "staff-fret" ? task.answer.findIndex((note,i) => !selected[i] || Guitar.pitch(selected[i]) !== note) : -1;
+  const wrongNote = task.type === "staff-fret" ? task.answer.findIndex((note,i) => !selected[i] || Guitar.pitch(selected[i]) !== note || (task.allowed && !task.allowed.includes(selected[i]))) : -1;
   let correct;
   if (task.type === "staff-fret") correct = wrongNote === -1;
   else if (task.type === "chord") correct = selected.length === 3 && sameClasses(pitches,task.answer);
   else if (task.type === "scale") correct = selected.length === task.answer.length && pc(pitches[0]) === pc(task.root) && pitches.every((note,i) => note - pitches[0] === task.answer[i] - task.root);
-  else if (task.type === "shape") correct = Guitar.matches(selected,task.shape);
+  else if (task.type === "shape") correct = task.positions ? selected.length === task.positions.length && task.positions.every(position => selected.includes(position)) : Guitar.matches(selected,task.shape);
   else if (task.type === "fret") correct = selected.length > 0 && Number(selected[0].split(":")[0]) === task.string && pc(fretPitch(selected[0])) === pc(task.pitch);
   else correct = selected[0] === task.answer;
   if (correct) {
     markCorrect(session, task.explanation);
-    if (task.type === "shape") runSound(Guitar.positions(task.shape).map(Guitar.pitch),true,0.035,true);
+    if (task.type === "shape") runSound((task.positions ?? Guitar.positions(task.shape)).map(Guitar.pitch),true,0.035,true);
   } else {
     const message = task.type === "staff-fret" ? "Проверь ноту № "+(wrongNote+1)+" и её октаву. Если нужно, убери последние введённые ноты." : task.type === "scale" ? "Проверь порядок нот и начни с указанной тоники." : task.type === "chord" ? "Этот набор нот пока не образует нужное трезвучие." : "Пока неверно. Попробуй ещё раз или открой подсказку.";
     session.feedback = { kind:"bad", text:message };

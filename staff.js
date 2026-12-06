@@ -5,7 +5,12 @@ const Staff = (() => {
   const letters = "CDEFGAB";
   const trebleE = 4*7+2;
   const schoolNames = "До Ре Ми Фа Соль Ля Си".split(" ");
-  const durations = {0.5:"восьмая",1:"четверть",1.5:"четверть с точкой",2:"половинная",3:"половинная с точкой",4:"целая"};
+  const keySigns = {
+    C:[],G:[["F","♯",8]],D:[["F","♯",8],["C","♯",5]],A:[["F","♯",8],["C","♯",5],["G","♯",9]],
+    F:[["B","♭",4]],Bb:[["B","♭",4],["E","♭",7]],
+  };
+  const measureLength = piece => piece.meter * 4/(piece.unit ?? 4);
+  const durations = {0.25:"шестнадцатая",0.5:"восьмая",1:"четверть",1.5:"четверть с точкой",2:"половинная",3:"половинная с точкой",4:"целая"};
 
   const note = (line, beats=1, mark="", tie=false) => ({line,beats,mark,tie});
   const rest = beats => ({line:null,beats});
@@ -24,7 +29,7 @@ const Staff = (() => {
         const absolute = trebleE + line;
         const letter = absolute % 7;
         if (mark) altered.set(line, mark === "♯" ? 1 : mark === "♭" ? -1 : 0);
-        const accidental = altered.get(line) ?? (piece.key === "G" && letter === 3 ? 1 : 0);
+        const accidental = altered.get(line) ?? (keySigns[piece.key]?.find(([name]) => name === letters[letter])?.[1] === "♯" ? 1 : keySigns[piece.key]?.some(([name]) => name === letters[letter]) ? -1 : 0);
         const previous = last;
         const tiedFrom = Boolean(line !== null && previous?.tie && previous.line === line && !mark);
         const change = tiedFrom ? previous.accidental : accidental;
@@ -42,13 +47,13 @@ const Staff = (() => {
     });
   }
 
-  function positions(pitch) {
-    return Music.openStrings.flatMap((open,i) => pitch-open >= 0 && pitch-open <= 4 ? [{string:i+1,fret:pitch-open}] : [])
+  function positions(pitch, first=0, last=4) {
+    return Music.openStrings.flatMap((open,i) => pitch-open >= first && pitch-open <= last ? [{string:i+1,fret:pitch-open}] : [])
       .sort((a,b) => a.fret-b.fret || a.string-b.string);
   }
 
-  function positionText(pitch) {
-    const {string,fret} = positions(pitch)[0];
+  function positionText(pitch, first=0, last=4) {
+    const {string,fret} = positions(pitch,first,last)[0] ?? positions(pitch,0,15)[0];
     return fret === 0 ? "открытая "+string+"-я струна" : string+"-я струна, "+fret+"-й лад";
   }
 
@@ -62,8 +67,8 @@ const Staff = (() => {
       const y = beats === 4 ? 42 : 47;
       return `<rect x="${x-6}" y="${y}" width="12" height="5" stroke="none"/>${beats === 3 ? `<circle cx="${x+12}" cy="48" r="1.7" stroke="none"/>` : ""}`;
     }
-    const path = beats === 0.5 ? "M-3 -5C2 -2 6 -4 7 -8L1 10" : "M-1 -13L5 -5L-2 2L5 9Q-6 7 -1 15";
-    return `<g transform="translate(${x} 52)"><path d="${path}" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"/>${beats === 0.5 ? '<circle cx="-4" cy="-6" r="2.6" stroke="none"/>' : ""}</g>`;
+    const path = beats <= 0.5 ? "M-3 -5C2 -2 6 -4 7 -8L1 10" : "M-1 -13L5 -5L-2 2L5 9Q-6 7 -1 15";
+    return `<g transform="translate(${x} 52)"><path d="${path}" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"/>${beats <= 0.5 ? '<circle cx="-4" cy="-6" r="2.6" stroke="none"/>' : ""}</g>`;
   }
 
   function noteGlyph(event) {
@@ -74,8 +79,9 @@ const Staff = (() => {
     if (line <= -2) for (let l=-2; l>=line; l-=2) ledger += strokeLine(x-10,yOf(l),x+10,yOf(l));
     if (line >= 10) for (let l=10; l<=line; l+=2) ledger += strokeLine(x-10,yOf(l),x+10,yOf(l));
     const stemX = x + (stem ? 5.5 : -5.5);
-    const tip = event.tip ?? y + (stem ? -29 : 29);
-    const flag = beats === 0.5 && !beam ? `<path d="M${stemX} ${tip}c${stem ? "3 6 13 9 10 20c0 -7 -8 -9 -10 -12" : "3 -6 13 -9 10 -20c0 7 -8 9 -10 12"}Z" stroke="none"/>` : "";
+    const tip = event.tip ?? y + (stem ? -1 : 1) * (beats === 0.25 ? 35 : 29);
+    const flag = beats <= 0.5 && !beam ? Array.from({length:beats === 0.25 ? 2 : 1},(_,i) =>
+      `<path d="M${stemX} ${tip+i*(stem ? 8 : -8)}c${stem ? "3 6 13 9 10 20c0 -7 -8 -9 -10 -12" : "3 -6 13 -9 10 -20c0 7 -8 9 -10 12"}Z" stroke="none"/>`).join("") : "";
     const dotY = line % 2 === 0 ? y-5 : y;
     return `${ledger}${mark ? `<text class="staff-accidental" x="${x-17}" y="${y+6}" stroke="none">${mark}</text>` : ""}
       <ellipse cx="${x}" cy="${y}" rx="${beats === 4 ? 7 : 6}" ry="3.85" transform="rotate(-16 ${x} ${y})" fill="${beats >= 2 ? "var(--staff-paper)" : "currentColor"}" stroke-width="1.5"/>
@@ -94,8 +100,9 @@ const Staff = (() => {
     for (let first=0; first<piece.bars.length; first+=2) {
       const count = Math.min(2,piece.bars.length-first);
       const subset = entries.filter(event => event.measure >= first && event.measure < first+count);
-      const lead = (piece.key === "G" ? 57 : 43) + (first === 0 && piece.meter ? 21 : 0);
-      const barWidth = count === 1 ? Math.max(168,piece.bars[first].length*34) : 180;
+      const signatures = keySigns[piece.key] ?? [];
+      const lead = (43+signatures.length*13) + (first === 0 && piece.meter ? 21 : 0);
+      const barWidth = Math.max(180,...piece.bars.slice(first,first+count).map(bar => bar.length*27));
       const end = lead+count*barWidth;
       const length = end+12;
       const layout = [];
@@ -104,21 +111,29 @@ const Staff = (() => {
         const bar = subset.filter(event => event.measure === measure);
         const room = barWidth - 27;
         const left = lead + (measure-first)*barWidth;
-        const span = piece.meter || bar.reduce((sum,event) => sum+event.beats,0);
+        const span = piece.meter ? measureLength(piece) : bar.reduce((sum,event) => sum+event.beats,0);
         const placed = bar.map((event,j) => ({
           ...event, x:left+17+room*(0.62*event.count/span+0.38*j/bar.length), stem:event.line < 4,
         }));
-        for (let i=1;i<placed.length;i++) {
-          const a = placed[i-1], b = placed[i];
-          if (a.line === null || b.line === null || a.beats !== 0.5 || b.beats !== 0.5 || a.count%1 || !piece.meter) continue;
-          a.stem = b.stem = a.line+b.line < 8;
-          a.beam = b.beam = true;
-          const offset = a.stem ? 5.5 : -5.5;
-          const stemTip = (a.stem ? Math.min(yOf(a.line),yOf(b.line))-25 : Math.max(yOf(a.line),yOf(b.line))+25);
-          const slope = Math.max(-6,Math.min(6,(a.line-b.line)*3));
-          a.tip = stemTip-slope/2;
-          b.tip = stemTip+slope/2;
-          beams.push(strokeLine(a.x+offset,a.tip,b.x+offset,b.tip,3.8));
+        const pulseLength = piece.unit === 8 ? 1.5 : 1;
+        for (let i=0;i<placed.length;) {
+          const firstNote = placed[i];
+          let endNote = i+1;
+          if (piece.meter && firstNote.line !== null && firstNote.beats <= 0.5) {
+            while (endNote < placed.length && placed[endNote].line !== null
+              && placed[endNote].beats === firstNote.beats
+              && Math.floor(placed[endNote].count/pulseLength) === Math.floor(firstNote.count/pulseLength)) endNote++;
+          }
+          if (endNote-i > 1) {
+            const group = placed.slice(i,endNote);
+            const up = group.reduce((sum,note) => sum+note.line,0)/group.length < 4;
+            const tip = up ? Math.min(...group.map(note => yOf(note.line)))-25 : Math.max(...group.map(note => yOf(note.line)))+25;
+            for (const note of group) Object.assign(note,{stem:up,beam:true,tip});
+            const offset = up ? 5.5 : -5.5;
+            beams.push(strokeLine(firstNote.x+offset,tip,group.at(-1).x+offset,tip,3.8));
+            if (firstNote.beats === 0.25) beams.push(strokeLine(firstNote.x+offset,tip+(up ? 6 : -6),group.at(-1).x+offset,tip+(up ? 6 : -6),3.1));
+          }
+          i = endNote;
         }
         layout.push(...placed);
       }
@@ -133,14 +148,14 @@ const Staff = (() => {
         return `<path d="M${from} ${y}Q${(from+to)/2} ${bend} ${to} ${y}" fill="none" stroke-width="1.35"/>`;
       }).join("");
       const edges = Array.from({length:count},(_,i) => strokeLine(lead+barWidth*(i+1),32,lead+barWidth*(i+1),72,i+1===count && first+count===piece.bars.length ? 2 : 1)).join("");
-      const meterLabel = piece.meter ? "Размер "+piece.meter+"/4. С такта "+(first+1)+". " : "";
-      const keyLabel = piece.key === "G" ? "Фа-диез при ключе. " : "";
+      const meterLabel = piece.meter ? "Размер "+piece.meter+"/"+(piece.unit ?? 4)+". С такта "+(first+1)+". " : "";
+      const keyLabel = signatures.length ? "Знаки при ключе "+signatures.map(([letter,mark]) => letter+mark).join(", ")+". " : "";
       const accessible = subset.map(event => event.line === null ? "пауза, "+durations[event.beats] : [location(event.line),durations[event.beats],event.mark,event.tie ? "лига" : ""].filter(Boolean).join(" ")).join("; ");
       const rowsOfStaff = [32,42,52,62,72].map(y => strokeLine(8,y,end,y)).join("");
       rows.push(`<div class="staff-system"><svg viewBox="0 0 ${length} 120" role="img" aria-label="Нотный стан. ${meterLabel}${keyLabel}${accessible}">
         <g class="staff-lines">${rowsOfStaff}${edges}${piece.meter && first+count===piece.bars.length ? strokeLine(end-4,32,end-4,72,.9) : ""}${piece.meter && piece.bars.length > 2 ? `<text class="staff-bar-number" x="8" y="24" stroke="none">${first+1}</text>` : ""}</g>
-        <g class="staff-ink">${clef()}${piece.key === "G" ? '<text class="staff-accidental" x="38" y="38" stroke="none">♯</text>' : ""}
-          ${first === 0 && piece.meter ? `<g class="staff-meter" transform="translate(${lead-17} 0)" stroke="none"><text y="50">${piece.meter}</text><text y="71">4</text></g>` : ""}
+        <g class="staff-ink">${clef()}${signatures.map(([,mark,line],i) => `<text class="staff-accidental" x="${38+i*13}" y="${yOf(line)+6}" stroke="none">${mark}</text>`).join("")}
+          ${first === 0 && piece.meter ? `<g class="staff-meter" transform="translate(${lead-17} 0)" stroke="none"><text y="50">${piece.meter}</text><text y="71">${piece.unit ?? 4}</text></g>` : ""}
           ${layout.map(event => `<g ${player ? `data-score-event="${event.index}"` : ""} class="${event.index === picked ? "staff-picked" : ""}">${noteGlyph(event)}</g>`).join("")}
           ${beams.join("")}${ties}
         </g></svg></div>`);
@@ -160,5 +175,5 @@ const Staff = (() => {
     return {notes,duration:total*secondsPerBeat};
   }
 
-  return {note,rest,score,figure,timeline,positions,positionText,render,schedule,durations};
+  return {note,rest,score,figure,timeline,positions,positionText,render,schedule,durations,measureLength};
 })();

@@ -574,3 +574,11 @@ body:has(.metro-dock:not([hidden])) .footer { margin-bottom: 68px; }
 #input-test-heard:empty { display: none; }
 .reading-bar-result > ol { flex-basis: 100%; padding-left: 1.35rem; }
 .reading-bar-result > ol > li { display: list-item; padding: .18rem 0; border: 0; }
+
+.stage-heading { display: flex; justify-content: space-between; gap: .75rem; align-items: baseline; }
+.stage-heading h3 { margin: 0; }
+.stage-heading > span { flex: none; color: var(--muted); font-size: .88rem; font-weight: 720; }
+.stage-outcome { color: var(--muted); margin: .4rem 0 .7rem; font-size: .92rem; max-width: 62ch; }
+.lesson-readiness { margin-bottom: 1rem; display: grid; gap: .55rem; background: #edf2e4; }
+.lesson-readiness h2 { font-size: 1.4rem; }
+.score-example .staff-system svg { min-width: 0; }
