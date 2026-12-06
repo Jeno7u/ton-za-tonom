@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f6f6ef">
+  <meta name="description" content="Изучай музыкальную теорию на слух и на практике. Гаммы, аккорды и тренировка слуха на гитарном грифе.">
+  <title>Тон за тоном — музыкальная теория на практике</title>
+  <link rel="icon" href="./icon.png">
+  <link rel="stylesheet" href="./styles.css?v=10">
+  <script src="./music.js?v=10" defer></script>
+  <script src="./guitar.js?v=10" defer></script>
+  <script src="./course.js?v=10" defer></script>
+  <script src="./chord-listener.js?v=10" defer></script>
+  <script src="./chord-changes.js?v=10" defer></script>
+  <script src="./metronome.js?v=10" defer></script>
+  <script src="./tuner.js?v=10" defer></script>
+  <script src="./changes-view.js?v=10" defer></script>
+  <script src="./lesson-player.js?v=10" defer></script>
+  <script src="./staff.js?v=10" defer></script>
+  <script src="./reading-course.js?v=10" defer></script>
+  <script src="./reading-view.js?v=10" defer></script>
+  <script src="./app.js?v=10" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">К содержанию</a>
+  <header class="topbar">
+    <div class="shell head">
+      <a class="brand" href="#course" aria-label="Тон за тоном, курс">
+        <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+        <span>тон за<br>тоном<span class="brand-dot">.</span></span>
+      </a>
+      <nav aria-label="Разделы">
+        <a href="#course" data-nav="course">Курс</a>
+        <a href="#reading" data-nav="reading">Чтение нот</a>
+        <a href="#practice" data-nav="practice">Тренировка</a>
+        <a href="#lab" data-nav="lab">Инструменты</a>
+        <a href="#metronome" data-nav="metronome">Метроном</a>
+      </nav>
+      <div class="head-actions">
+        <details class="sound-settings" data-header-popover>
+          <summary aria-label="Громкость" title="Громкость"><span id="sound-symbol"></span></summary>
+          <div class="sound-pop">
+            <label for="global-volume">Общая громкость <output data-volume-label for="global-volume"></output></label>
+            <input id="global-volume" type="range" min="0" max="100" step="1" data-volume>
+          </div>
+        </details>
+        <details class="sound-settings input-settings" data-header-popover>
+          <summary aria-label="Источник аудио" title="Источник аудио"><span id="input-symbol"></span></summary>
+          <div class="sound-pop input-pop">
+            <label for="audio-input">Источник аудио</label>
+            <select id="audio-input"><option value="">Системный вход</option></select>
+            <button type="button" class="button subtle" data-action="discover-inputs">Показать аудиовходы</button>
+            <p id="audio-input-status" role="status"></p>
+          </div>
+        </details>
+        <button type="button" class="do-switch" id="do-switch" data-action="do" title="Переключить систему сольфеджио"></button>
+        <a href="#progress" class="xp" id="xp" title="Прогресс"></a>
+      </div>
+    </div>
+  </header>
+  <main id="main" class="shell" tabindex="-1"></main>
+  <aside class="metro-dock" id="metro-dock" aria-label="Метроном" hidden>
+    <a href="#metronome" id="metro-dock-label"></a>
+    <button id="metro-dock-stop" type="button" data-action="transport">Стоп</button>
+  </aside>
+  <footer class="shell footer">
+    <a href="#course">Тон за тоном</a>
+    <p id="do-explainer"></p>
+    <button type="button" class="quiet" data-action="mute" id="mute"></button>
+  </footer>
+  <div class="sr-only" id="announce" aria-live="polite" aria-atomic="true"></div>
+  <div class="toast" id="toast" role="status" hidden></div>
+</body>
+</html>
