@@ -141,22 +141,23 @@ window.Music = (() => {
     return start;
   }
 
-  async function playScore(notes,{beat,meter,duration,guide,countIn,startAt}) {
+  async function playScore(notes,{beat,meter,duration,guide,countIn,startAt,pickup=0}) {
     if (startAt === undefined) silence();
     const ticket = generation;
     const context = await ready();
     if (ticket !== generation) return null;
     const origin = startAt ?? context.currentTime + 0.08;
-    const lead = guide && countIn ? meter : 0;
+    const phase = pickup ? (meter-pickup%meter)%meter : 0;
+    const lead = guide && countIn ? (phase || meter) : 0;
     const start = origin + lead*beat;
     if (guide) {
       for (let i=0; i<lead + Math.ceil(duration/beat - 0.0001); i++) {
-        const click = clickAt(origin+i*beat,i%meter === 0,false);
+        const click = clickAt(origin+i*beat,(i+(countIn ? 0 : phase))%meter === 0,false);
         const ended = click.onended;
         voices.add(click);
         click.onended = () => { ended(); voices.delete(click); };
       }
-    } else for (const note of notes) queueNote(note.pitch,start+note.offset,note.length*0.94,true,1);
+    } else for (const note of notes) queueNote(note.pitch,start+note.offset,note.length*0.94,true,notes.filter(other => Math.abs(other.offset-note.offset)<.00001).length);
     return {start,origin,context};
   }
 

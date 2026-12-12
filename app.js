@@ -66,7 +66,7 @@ const coreGroups = FullCourse.groups.map(group => [group.title,group.ids.map(id 
 const coreModules = coreGroups.flatMap(([,group]) => group);
 const extraModules = FullCourse.extraIds.map(id => byId[id]);
 const modes = [
-  { id:"read-score", title:"Читай и играй", icon:"note", color:"lilac", detail:"Сыграй два такта по нотам на гитаре. Проверь высоту и попадание в долю." },
+  { id:"read-score", title:"Читай и играй", icon:"note", color:"lilac", detail:"Пьесы курса и новые фразы с листа. Проверяй высоты и попадание в долю." },
   { id:"live-note", title:"Сыграй ноту на грифе", icon:"mic", color:"green", detail:"Сыграй ноту в любой октаве. После верного ответа появится следующая." },
   { id:"changes", title:"Смена аккордов под метроном", icon:"intervals", color:"lilac", detail:"Сыграй четыре такта и узнай, на каких сменах попал в первую долю." },
   { id:"live-chord", title:"Сыграй аккорд", icon:"guitar", color:"peach", detail:"Сыграй открытый аккорд одним ударом. Аудиовход услышит его и даст следующее задание." },
@@ -78,13 +78,13 @@ const modes = [
   { id:"degree", title:"Определи ступень", icon:"degrees", color:"lilac", detail:"Свяжи ноту с её местом в выбранной тональности." },
 ];
 const defaults = {
-  mode:"movable", xp:0, solved:0, streak:0, best:0, completed:[], readingCompleted:[], quickEarned:false, muted:false,
+  mode:"movable", xp:0, solved:0, streak:0, best:0, completed:[], readingCompleted:[], readingPlayed:[], quickEarned:false, muted:false,
   volume:50, bpm:90, beats:4, division:1, accent:true, audioDevice:"", inputOffsets:[], changeBests:{}, changeAutoTempo:false,
 };
 function readProgress() {
   let data;
   try { data = JSON.parse(localStorage.getItem(key)); } catch {}
-  const result = { ...defaults, completed:[], readingCompleted:[], inputOffsets:[], changeBests:{} };
+  const result = { ...defaults, completed:[], readingCompleted:[], readingPlayed:[], inputOffsets:[], changeBests:{} };
   if (!data || typeof data !== "object") return result;
   for (const name of ["xp","solved","streak","best"]) {
     if (Number.isSafeInteger(data[name]) && data[name] >= 0) result[name] = data[name];
@@ -94,6 +94,7 @@ function readProgress() {
   }
   if (Array.isArray(data.completed)) result.completed = modules.map(module => module.id).filter(id => data.completed.includes(id));
   if (Array.isArray(data.readingCompleted)) result.readingCompleted = ReadingCourse.lessons.map(lesson => lesson.id).filter(id => data.readingCompleted.includes(id));
+  if (Array.isArray(data.readingPlayed)) result.readingPlayed = ReadingCourse.lessons.map(lesson => lesson.id).filter(id => data.readingPlayed.includes(id));
   if (data.changeBests && typeof data.changeBests === "object") {
     for (const [id] of ChordChanges.presets) {
       const best = data.changeBests[id];
@@ -316,7 +317,7 @@ function coursePage() {
     <aside class="course-side">
       <section class="panel course-reading">
         <span class="tile-icon lilac">${icon("note",22)}</span>
-        <h2>Чтение с нотного стана</h2><p>20 уроков от открытых струн до 16-тактового этюда. Можно проходить параллельно с основным курсом.</p>
+        <h2>Чтение с нотного стана</h2><p>${ReadingCourse.lessons.length} уроков от открытых струн до аккордов, двух голосов и самостоятельного чтения. Можно проходить параллельно с основным курсом.</p>
         <div>${link("reading","Открыть курс чтения","button primary")}</div>
       </section>
       <section class="quick" aria-labelledby="quick-title">
@@ -454,24 +455,26 @@ function taskView(session) {
   const noteInputs = task.type === "chord" || task.type === "scale";
   const shape = task.type === "shape";
   const staffFret = task.type === "staff-fret";
-  const picked = noteInputs || staffFret ? session.selected.length === task.answer.length : session.selected.length > 0;
+  const staffStack = task.type === "staff-stack";
+  const picked = noteInputs || staffFret || staffStack ? session.selected.length === task.answer.length : session.selected.length > 0;
   const hint = task.type !== "scale" ? task.explanation : `${task.explanation} Т — тон, П — полутон.`;
   return `<section class="panel exercise" id="exercise" aria-labelledby="exercise-title">
     <div class="exercise-header"><p class="eyebrow">ЗАДАНИЕ ${session.index+1} ИЗ ${session.tasks.length}</p>${workMeter(session)}</div>
     <h2 id="exercise-title">${task.prompt}</h2>
     ${task.notation ? Staff.render(task.notation,{picked:staffFret && !picked ? task.addresses[session.selected.length] : -1}) : ""}
     ${staffFret ? `<p>${task.positionGuide ?? "Выбери лад в первой позиции, включая открытые струны."} Важна точная октава. <b>Выбрано ${session.selected.length} из ${task.answer.length}.</b></p>` : ""}
+    ${staffStack ? `<p>Выбери ${task.answer.length} точные высоты на разных струнах. Порядок свободный, октавы должны совпасть с записью.</p>` : ""}
     ${task.audio ? `<div class="listen-block">${btn("listen","Послушать интервал",{cls:"button lime",symbol:"sound"})}<span>Можно повторять сколько угодно.</span></div>` : ""}
     ${task.choices ? `<div class="choices" role="group" aria-label="Варианты ответа">${task.choices.map((option,i) => btn("choose",option,{ cls:"choice", value:i, extra:`aria-pressed="${session.selected[0] === i}" ${session.solved ? "disabled" : ""}`})).join("")}</div>` : ""}
     ${noteInputs ? `<p>${task.type === "chord" ? "Выбери три разные ноты на любых струнах. Порядок свободный." : "Начни с тоники в любой октаве. Каждая следующая нота должна звучать выше предыдущей."}</p>${noteChips(session.selected.map(Guitar.pitch),context,task.answer.length)}` : ""}
     ${shape ? '<p>На каждой звучащей струне выбери один лад. Для открытой струны нажми 0, остальные оставь без отметки.</p>' : ""}
-    ${noteInputs || shape || staffFret || task.type === "fret" ? fretboard({context,selected:session.selected,action:"answer-fret",disabled:session.solved,lastFret:staffFret || shape ? (task.lastFret ?? 4) : 12,showNames:noteInputs,marks:noteInputs && session.hint ? task.answer : [],
+    ${noteInputs || shape || staffFret || staffStack || task.type === "fret" ? fretboard({context,selected:session.selected,action:"answer-fret",disabled:session.solved,lastFret:staffFret || staffStack || shape ? (task.lastFret ?? 4) : 12,showNames:noteInputs,marks:noteInputs && session.hint ? task.answer : [],
       positions:shape && session.hint ? (task.positions ?? Guitar.positions(task.shape)) : []}) : ""}
     ${session.hint && !session.solved ? `<p class="hint">${hint}</p>` : ""}
     ${feedback(session.feedback)}
     <div class="actions">
       ${session.solved ? btn("next","Дальше",{cls:"button primary"}) : btn("check","Проверить",{cls:"button primary",extra:picked ? "" : "disabled"})}
-      ${!session.solved && (noteInputs || shape || staffFret) ? btn("clear",task.type === "scale" || staffFret ? "Убрать последнюю" : "Очистить",{cls:"button subtle",extra:session.selected.length ? "" : "disabled"}) : ""}
+      ${!session.solved && (noteInputs || shape || staffFret || staffStack) ? btn("clear",task.type === "scale" || staffFret ? "Убрать последнюю" : "Очистить",{cls:"button subtle",extra:session.selected.length ? "" : "disabled"}) : ""}
       ${session.solved ? "" : btn("hint",session.hint ? "Скрыть подсказку" : "Подсказка",{cls:"button subtle",extra:`aria-expanded="${session.hint}"`})}
     </div>
   </section>`;
@@ -1008,6 +1011,7 @@ function review(session) {
   const wrongNote = task.type === "staff-fret" ? task.answer.findIndex((note,i) => !selected[i] || Guitar.pitch(selected[i]) !== note || (task.allowed && !task.allowed.includes(selected[i]))) : -1;
   let correct;
   if (task.type === "staff-fret") correct = wrongNote === -1;
+  else if (task.type === "staff-stack") correct = selected.length === task.answer.length && new Set(selected.map(position => position.split(":")[0])).size === selected.length && selected.map(Guitar.pitch).sort((a,b)=>a-b).every((pitch,i)=>pitch === [...task.answer].sort((a,b)=>a-b)[i]);
   else if (task.type === "chord") correct = selected.length === 3 && sameClasses(pitches,task.answer);
   else if (task.type === "scale") correct = selected.length === task.answer.length && pc(pitches[0]) === pc(task.root) && pitches.every((note,i) => note - pitches[0] === task.answer[i] - task.root);
   else if (task.type === "shape") correct = task.positions ? selected.length === task.positions.length && task.positions.every(position => selected.includes(position)) : Guitar.matches(selected,task.shape);
@@ -1016,6 +1020,7 @@ function review(session) {
   if (correct) {
     markCorrect(session, task.explanation);
     if (task.type === "shape") runSound((task.positions ?? Guitar.positions(task.shape)).map(Guitar.pitch),true,0.035,true);
+    else if (task.type === "staff-stack") runSound(selected.map(Guitar.pitch),false,undefined,true);
   } else {
     const message = task.type === "staff-fret" ? "Проверь ноту № "+(wrongNote+1)+" и её октаву. Если нужно, убери последние введённые ноты." : task.type === "scale" ? "Проверь порядок нот и начни с указанной тоники." : task.type === "chord" ? "Этот набор нот пока не образует нужное трезвучие." : "Пока неверно. Попробуй ещё раз или открой подсказку.";
     session.feedback = { kind:"bad", text:message };
@@ -1161,12 +1166,27 @@ document.addEventListener("click", event => {
     if (inputCheck.proposal === null) return;
     saveInputOffset(inputCheck.proposal);
     Object.assign(inputCheck,{proposal:null,message:"",timingMessage:""});
+  } else if (action === "reading-select" || action === "reading-new-page") {
+    prepareReadingPractice(action === "reading-new-page" ? "fresh" : value);
+    location.hash = "#play/read-score";
+    if (current.id === "read-score") render();
+    return;
+  } else if (action === "reading-new") {
+    renewReadingPhrase();
+  } else if (action === "reading-listen") {
+    const source=practiceSource();
+    void startReadingScore({...source,sample:practicePiece(),parts:undefined},{bpm:scorePractice.bpm,part:0,loop:false},false);
+    return;
+  } else if (action === "reading-mastered" && current.page === "reading" && current.id) {
+    progress.readingPlayed = progress.readingPlayed.includes(current.id) ? progress.readingPlayed.filter(id=>id!==current.id) : [...progress.readingPlayed,current.id];
+    save();
   } else if (action === "reading-untimed" || action === "reading-timed") {
     void startReadingPractice(action === "reading-timed");
     return;
   } else if (action === "reading-stop") {
     stopReadingPractice();
   } else if (action === "reading-repeat") {
+    stopLessonPlayback();
     Object.assign(scorePractice,{part:number,report:null,message:""});
     render();
     main.querySelector('[data-action="reading-timed"]')?.focus({preventScroll:true});
@@ -1217,7 +1237,7 @@ document.addEventListener("click", event => {
     }
     if (action === "answer-fret") {
       runSound([Guitar.pitch(value)],false,undefined,true);
-      if (task.type === "shape") session.selected = Guitar.selectString(session.selected,value);
+      if (task.type === "shape" || task.type === "staff-stack") session.selected = Guitar.selectString(session.selected,value);
       else if (["chord","scale","staff-fret"].includes(task.type)) {
         session.selected = selectNote(session.selected,value,task.answer.length,task.type !== "chord");
       } else session.selected = [value];
@@ -1283,9 +1303,22 @@ document.addEventListener("change", event => {
     document.getElementById("manual-offset")?.focus({preventScroll:true});
     return;
   }
+  if (["reading-play-source","reading-play-level","reading-play-key","reading-play-voice"].includes(event.target.id)) {
+    if(scorePractice.run) return;
+    if(event.target.id === "reading-play-source") prepareReadingPractice(event.target.value);
+    else {
+      const field=event.target.id.slice("reading-play-".length);
+      scorePractice[field]=event.target.value;
+      Object.assign(scorePractice,{part:0,report:null,message:""});
+      if(field !== "voice") renewReadingPhrase();
+    }
+    stopLessonPlayback(); render(); document.getElementById(event.target.id)?.focus({preventScroll:true});
+    return;
+  }
   if (event.target.id === "reading-play-part" || event.target.id === "reading-play-bpm") {
     if (scorePractice.run) return;
     const field = event.target.id === "reading-play-part" ? "part" : "bpm";
+    stopLessonPlayback();
     Object.assign(scorePractice,{[field]:Number(event.target.value),report:null,message:""});
     render();
     document.getElementById(event.target.id)?.focus({preventScroll:true});
