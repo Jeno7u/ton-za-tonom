@@ -205,6 +205,7 @@ function render({ focus = false, preserve = false } = {}) {
   else if (current.page === "progress") main.innerHTML = progressPage();
   else main.innerHTML = coursePage();
   syncVolume();
+  tuner.setMode(inputMode(current));
   syncMetronomeDock(current.page);
   syncAudioCapture();
   syncReadingPractice();
@@ -648,7 +649,6 @@ function tunerPanel() {
     <div class="tuner-controls">
       <header><h2 id="tuner-title">Хроматический тюнер</h2><span>A4 = 440 Гц</span></header>
       <p>Сыграй одну струну и заглуши остальные.</p>
-      <div class="actions">${btn("toggle-tuner","Включить тюнер",{cls:"button lime",extra:'id="toggle-tuner"'})}</div>
       <p id="tuner-status" class="tuner-status" role="status"></p>
     </div>
   </section>`;
@@ -700,10 +700,8 @@ function livePracticeView(session) {
     </div>
     <p id="live-note-heard" class="live-note-heard"></p>
     <div id="live-note-feedback">${session.solved ? "" : feedback(session.feedback)}</div>
-    <div class="actions">
-      ${btn("toggle-tuner","Включить аудиовход",{cls:"button lime",extra:'id="toggle-tuner"'})}
-    </div>
     <p id="tuner-status" class="tuner-status" role="status"></p>
+    ${btn("note-signals","Звуки ответа",{cls:"note-switch",extra:`role="switch" aria-checked="${progress.notePractice.signals}"`})}
     ${session.id === "live-chord" ? `<details class="chord-help"><summary>Как поставить аккорд</summary><div data-chord-help>${chordHint(session.target)}</div></details>
       <p class="supported-chords">Открытые аккорды · ${Object.keys(Guitar.shapes).join(" · ")}. Стандартный строй, чистый звук.</p>` : ""}
   </section>`;
@@ -764,7 +762,7 @@ function receivePracticePitch(reading) {
     return;
   }
   const isChord = session.id === "live-chord";
-  if (!isChord && NotePractice.blocked()) return;
+  if (NotePractice.blocked()) return;
   const heard = isChord ? reading.chord : reading.midi;
   if (heard === undefined) return;
   if (heard === session.lastHeard) {
@@ -780,8 +778,10 @@ function receivePracticePitch(reading) {
   session.ignoreHeldNote = false;
   paintHeardSound(reading);
   const played = isChord ? heard : reading.note + reading.octave;
-  if (!isChord) NotePractice.record(session,heard === session.target.midi);
-  if (heard === (isChord ? session.target : session.target.midi)) {
+  const correct = heard === (isChord ? session.target : session.target.midi);
+  if (!isChord) NotePractice.record(session,correct);
+  NotePractice.signal(correct);
+  if (correct) {
     markCorrect(session, "Сыграно " + played + ".");
     updateHeader(route());
     updateLiveTarget(session);
@@ -799,7 +799,34 @@ function receivePracticePitch(reading) {
 
 function paintHeardSound(reading) {
   const node = document.getElementById("live-note-heard");
-  if (node) node.textContent = reading ? "Слышу " + (reading.chord ?? NotePractice.name(reading.midi) + reading.octave) : "";
+  if (node) node.textContent = reading ? "Слышу " + (reading.chord ?? NotePractice.name(reading.midi,state.session?.target?.spelling) + reading.octave) : "";
+}
+
+function inputMode(current) {
+  if (current.page === "audio-check" && inputCheck.test) return "input-"+inputCheck.test;
+  if (current.page === "lab" && state.lab.tab === "tuning") return "note";
+  if (current.page !== "play") return null;
+  if (current.id === "live-note") return "note";
+  if (current.id === "live-chord") return "chord";
+  if (current.id === "read-score" && scorePractice.run) return "score";
+  if (current.id === "changes" && changePractice.take?.listen) return "changes";
+  return null;
+}
+
+function requireInput() {
+  if (tuner.state.phase === "listening") return true;
+  const toggle = document.getElementById("toggle-input");
+  for (const panel of audioPopovers) panel.open = panel.contains(toggle);
+  toggle.focus();
+  toggle.scrollIntoView({block:"center"});
+  if (tuner.state.phase !== "loading") toast("Сначала включи аудиовход в меню микрофона.");
+  return false;
+}
+
+function stopInputExercises(message) {
+  if (scorePractice.run) stopReadingPractice(message);
+  if (changePractice.take?.listen) stopChanges(message);
+  if (inputCheck.test) stopInputTest(message);
 }
 
 function syncAudioCapture() {
@@ -812,6 +839,14 @@ function syncAudioCapture() {
   const select = document.getElementById("audio-input");
   const popover = select.closest("details");
   popover.classList.toggle("capturing", phase === "listening");
+  const toggle = document.getElementById("toggle-input");
+  toggle.textContent = phase === "loading" ? "Отменить подключение" : busy ? "Выключить аудиовход" : "Включить аудиовход";
+  toggle.classList.toggle("lime",!busy);
+  toggle.classList.toggle("primary",busy);
+  const title = "Источник аудио · " + (phase === "loading" ? "подключение" : busy ? "включён" : "выключен");
+  const summary = popover.querySelector("summary");
+  summary.title = title;
+  summary.setAttribute("aria-label",title);
   document.getElementById("input-symbol").innerHTML = icon("mic",19);
   select.replaceChildren(new Option("Системный вход", ""));
   inputs.forEach((input, index) => select.add(new Option(input.label || "Аудиовход " + (index + 1), input.deviceId)));
@@ -820,11 +855,12 @@ function syncAudioCapture() {
   select.disabled = phase === "loading" || finding;
   const discover = popover.querySelector('[data-action="discover-inputs"]');
   discover.disabled = select.disabled;
-  const hasNames = inputs.some(input => input.label);
-  discover.textContent = hasNames ? "Обновить список" : "Показать аудиовходы";
+  discover.textContent = "Обновить список";
   const menuStatus = document.getElementById("audio-input-status");
-  menuStatus.textContent = discoveryError || (finding ? "Проверяю доступные входы…"
-    : !hasNames ? "Чтобы увидеть названия устройств, разреши доступ к аудиовходам." : "");
+  menuStatus.textContent = error || discoveryError || (phase === "loading" ? "Ожидаю разрешение браузера…"
+    : finding ? "Проверяю доступные входы…" : busy ? "Аудиовход включён для всей вкладки. При её скрытии он отключится."
+    : "Включи вход один раз для всех тренировок. Браузер может запросить доступ к микрофону.");
+  menuStatus.classList.toggle("has-error",!!(error || discoveryError));
 
   if (route().page === "audio-check") {
     syncInputCheck();
@@ -836,34 +872,28 @@ function syncAudioCapture() {
     return;
   }
   if (isChangesPage()) {
-    const start = main.querySelector('[data-action="changes-start"]');
-    if (start) start.disabled = finding;
     if (changePractice.phase === "playing" && changePractice.take?.listen && phase === "error") {
       stopChanges(error);
       render({preserve:true});
     }
     return;
   }
-  const toggle = document.getElementById("toggle-tuner");
-  if (!toggle) return;
-  const practice = route().page === "play";
-  toggle.textContent = phase === "loading" ? "Отменить" : phase === "listening"
-    ? (practice ? "Выключить аудиовход" : "Выключить тюнер")
-    : (practice ? "Включить аудиовход" : "Включить тюнер");
-  toggle.disabled = finding;
   const status = document.getElementById("tuner-status");
+  if (!status) return;
+  const practice = isLivePracticePage();
   const chordPractice = route().id === "live-chord";
   status.textContent = error || (phase === "loading" ? "Ожидаю доступ к аудиовходу…"
-    : chordPractice ? (phase === "listening" ? "Слушаю. Ударь по струнам и дай аккорду прозвучать." : "Включи аудиовход и сыграй аккорд одним ударом.")
-    : phase === "listening" ? "Аудиовход включён." : practice ? "Включи аудиовход, чтобы проверить себя." : "Звук обрабатывается в браузере.");
+    : !busy ? "Для проверки включи аудиовход в меню микрофона в шапке."
+    : chordPractice ? "Слушаю. Ударь по струнам и дай аккорду прозвучать."
+    : practice ? "Слушаю. Сыграй одну струну." : "Аудиовход включён. Звук обрабатывается в браузере.");
   status.classList.toggle("has-error", phase === "error");
   for (const reference of main.querySelectorAll('[data-action="tune-all"],[data-action="tune-string"]')) {
     reference.disabled = busy;
-    reference.title = busy ? "Выключи тюнер, чтобы послушать эталон" : "";
+    reference.title = busy ? "Выключи аудиовход в шапке, чтобы послушать эталон" : "";
   }
   if (practice) {
     const session = state.session;
-    if (!busy && session) {
+    if (phase !== "listening" && session) {
       session.lastHeard = null;
       session.candidate = null;
       session.ignoreHeldNote = false;
@@ -1066,7 +1096,7 @@ document.addEventListener("click", event => {
   const session = state.session;
   const lab = state.lab;
   const home = state.home;
-  if (action.startsWith("note-") && current.id === "live-note") return NotePractice.handle(session,action,value);
+  if (action.startsWith("note-") && (current.id === "live-note" || action === "note-signals")) return NotePractice.handle(session,action,value);
   if (action === "do") {
     progress.mode = progress.mode === "movable" ? "fixed" : "movable";
     save();
@@ -1203,18 +1233,23 @@ document.addEventListener("click", event => {
     main.querySelector('[data-action="reading-timed"]')?.focus({preventScroll:true});
     return;
   } else if (action === "discover-inputs") {
-    void tuner.discover(true);
+    void tuner.discover();
     return;
-  } else if (action === "toggle-tuner") {
-    if (tuner.state.phase === "loading" || tuner.state.phase === "listening") { NotePractice.stopVoice(); tuner.stop(); }
-    else {
-      if (metronome.active) {
+  } else if (action === "toggle-input") {
+    if (["loading","listening"].includes(tuner.state.phase)) {
+      NotePractice.stopVoice();
+      stopInputExercises("Проверка остановлена. Аудиовход выключен в шапке.");
+      tuner.stop();
+      render({preserve:true});
+    } else {
+      if (isLivePracticePage() || inputMode(current) === "note") {
         metronome.stop();
         syncMetronomeDock(current.page);
+        silence();
       }
-      silence();
-      if (current.id === "live-note") NotePractice.prompt(session);
-      void tuner.start(tuner.state.device,current.id === "live-chord" ? "chord" : "note");
+      void tuner.start(tuner.state.device,inputMode(current)).then(() => {
+        if (tuner.state.phase === "listening" && current.id === "live-note" && session === state.session) NotePractice.prompt(session);
+      });
     }
     return;
   } else if (action === "tune-all" || action === "shape-play") {
@@ -1294,17 +1329,13 @@ document.addEventListener("input", event => {
   } else if (event.target.id === "tempo") setTempo(Number(event.target.value));
 });
 document.addEventListener("change", event => {
-  if (event.target.id === "note-range") return NotePractice.handle(state.session,"note-range",event.target.value);
   if (event.target.id === "audio-input") {
     const device = event.target.value;
-    if (scorePractice.run) stopReadingPractice("Аудиовход изменён. Запусти фрагмент снова.");
+    stopInputExercises("Аудиовход изменён. Запусти проверку снова.");
     if (route().page === "audio-check") stopInputTest("",false);
-    if (changePractice.take?.listen) {
-      stopChanges("Аудиовход изменён. Запусти раунд снова.");
-      renderChangesControls();
-    }
+    tuner.setMode(inputMode(route()));
     tuner.select(device);
-    if (route().page === "audio-check" || route().id === "read-score") render({preserve:true});
+    render({preserve:true});
     return;
   }
   if (event.target.id === "manual-offset") {
@@ -1397,7 +1428,10 @@ window.addEventListener("hashchange", () => {
   stopReadingPractice();
   stopInputTest("",false);
   if (current.page === "play" && current.id === "changes" && current.preset !== changePractice.preset) setChangePreset(current.preset);
-  tuner.stop();
+  if (isLivePracticePage() && tuner.state.phase === "listening") metronome.stop();
+  if (isLivePracticePage() && state.session?.id === current.id) {
+    Object.assign(state.session,{lastHeard:null,candidate:null,ignoreHeldNote:false});
+  }
   if (current.page === "lab") {
     state.lab.tab = current.id ?? "scale";
     state.lab.selected = null;
@@ -1405,6 +1439,7 @@ window.addEventListener("hashchange", () => {
   silence();
   for (const panel of audioPopovers) panel.open = false;
   render({focus:true});
+  if (current.id === "live-note" && tuner.state.phase === "listening") NotePractice.prompt(state.session);
 });
 window.addEventListener("pagehide", () => {
   NotePractice.stopVoice();

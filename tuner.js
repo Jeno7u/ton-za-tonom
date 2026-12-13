@@ -125,7 +125,7 @@ window.Tuner = (() => {
 
   function create(onState, onPitch, initialDevice = "", onLevel = () => {}) {
     let generation = 0;
-    let stream;
+    let stream, context;
     let probe;
     let discovery = 0;
     let source;
@@ -138,15 +138,20 @@ window.Tuner = (() => {
       finding:false, discoveryError:"",
     };
 
-    function release() {
+    function detachDetector() {
       clearInterval(timer);
       source?.disconnect();
       filter?.disconnect();
-      stream?.getTracks().forEach(track => track.stop());
-      source = filter = stream = undefined;
+      source = filter = undefined;
       recent = [];
       misses = 0;
       state.reading = null;
+    }
+
+    function release() {
+      detachDetector();
+      stream?.getTracks().forEach(track => track.stop());
+      stream = context = undefined;
     }
 
     function update(phase, error = "") {
@@ -216,6 +221,127 @@ window.Tuner = (() => {
       }
     }
 
+    // Keep a single authorised stream; each exercise owns only its analysis nodes.
+    function attachDetector() {
+      const mode = state.mode;
+      if (!mode) return;
+      const audio = context;
+      const analyser = audio.createAnalyser();
+      const timed = mode === "changes";
+      const chordMode = timed || mode === "chord" || mode === "input-chord";
+      analyser.fftSize = Math.min(32768, 2 ** Math.ceil(Math.log2(audio.sampleRate * (chordMode ? 0.26 : 0.08))));
+      source = audio.createMediaStreamSource(stream);
+      filter = audio.createBiquadFilter();
+      filter.type = "highpass";
+      filter.frequency.value = 37;
+      source.connect(filter).connect(analyser);
+
+      const meter = mode.startsWith("input-") ? new Float32Array(analyser.fftSize) : null;
+      function readLevel() {
+        if (!meter) return;
+        analyser.getFloatTimeDomainData(meter);
+        let peak = 0;
+        for (const sample of meter) peak = Math.max(peak,Math.abs(sample));
+        onLevel(peak);
+      }
+      function attackAnalyser() {
+        const attacks = audio.createAnalyser();
+        attacks.fftSize = 1024;
+        attacks.smoothingTimeConstant = 0;
+        filter.connect(attacks);
+        return attacks;
+      }
+
+      if (chordMode) {
+        analyser.smoothingTimeConstant = 0;
+        const spectrum = new Float32Array(analyser.frequencyBinCount);
+        const identify = ChordListener.create(audio.sampleRate, analyser.fftSize);
+        if (timed) {
+          const attacks = attackAnalyser();
+          const levels = new Float32Array(attacks.frequencyBinCount);
+          const tracker = ChordChanges.tracker(audio.sampleRate,attacks.fftSize);
+          let lastSpectrum = -Infinity;
+          timer = setInterval(() => {
+            const time = audio.currentTime;
+            attacks.getFloatFrequencyData(levels);
+            tracker.listen(time,levels);
+            if (time - lastSpectrum < 0.045) return;
+            lastSpectrum = time;
+            analyser.getFloatFrequencyData(spectrum);
+            const attack = tracker.identify(time,identify(spectrum));
+            if (attack) onPitch(attack);
+          }, 17);
+        } else {
+          let previous = null, consecutive = 0;
+          timer = setInterval(() => {
+            readLevel();
+            analyser.getFloatFrequencyData(spectrum);
+            const chord = identify(spectrum);
+            consecutive = chord === previous ? consecutive + 1 : 1;
+            previous = chord;
+            if (consecutive < 3) return;
+            state.reading = chord ? {chord} : null;
+            onPitch(state.reading);
+          }, 85);
+        }
+      } else {
+        const frame = new Float32Array(analyser.fftSize);
+        const detect = createDetector(audio.sampleRate, frame.length);
+        if (mode === "score" || mode === "input-note") {
+          const attacks = attackAnalyser();
+          const levels = new Float32Array(attacks.frequencyBinCount);
+          const tracker = ChordChanges.createAttackTracker(audio.sampleRate,attacks.fftSize,{
+            minimumAge:frame.length/audio.sampleRate*0.86,repeats:2,riseRatio:1.55,
+          });
+          let lastRead = -Infinity;
+          timer = setInterval(() => {
+            const time = audio.currentTime;
+            attacks.getFloatFrequencyData(levels);
+            tracker.listen(time,levels);
+            if (time-lastRead < 0.029) return;
+            lastRead = time;
+            readLevel();
+            analyser.getFloatTimeDomainData(frame);
+            const hz = detect(frame);
+            const pitch = hz ? describe(hz) : null;
+            const hit = tracker.identify(time,pitch?.midi ?? null);
+            if (hit && pitch) onPitch({...pitch,time:hit.time});
+          },16);
+        } else timer = setInterval(() => {
+          analyser.getFloatTimeDomainData(frame);
+          const hz = detect(frame);
+          if (hz) {
+            misses = 0;
+            if (recent.length && Math.abs(Math.log2(hz / recent.at(-1))) * 1200 > 105) recent = [];
+            recent.push(hz);
+            if (recent.length > 3) recent.shift();
+            if (recent.length >= 2) {
+              const sorted = [...recent].sort((a, b) => a - b);
+              state.reading = describe(sorted.length === 2 ? Math.sqrt(sorted[0] * sorted[1]) : sorted[1]);
+              onPitch(state.reading);
+            }
+          } else if (++misses >= 3 && (recent.length || state.reading)) {
+            recent = [];
+            state.reading = null;
+            onPitch(null);
+          }
+        }, 55);
+      }
+    }
+
+    function setMode(mode) {
+      if (state.mode === mode) return;
+      state.mode = mode;
+      if (state.phase !== "listening") return;
+      detachDetector();
+      try { attachDetector(); }
+      catch (error) {
+        generation++;
+        release();
+        update("error",problem(error));
+      }
+    }
+
     async function start(device = state.device, mode = "note") {
       const devices = navigator.mediaDevices;
       if (!devices?.getUserMedia) {
@@ -248,107 +374,8 @@ window.Tuner = (() => {
         const audio = await audioReady;
         if (token !== generation) return;
         if (!audio) throw new Error("Audio context unavailable");
-        const analyser = audio.createAnalyser();
-        const timed = mode === "changes";
-        const chordMode = timed || mode === "chord" || mode === "input-chord";
-        analyser.fftSize = Math.min(32768, 2 ** Math.ceil(Math.log2(audio.sampleRate * (chordMode ? 0.26 : 0.08))));
-        source = audio.createMediaStreamSource(stream);
-        filter = audio.createBiquadFilter();
-        filter.type = "highpass";
-        filter.frequency.value = 37;
-        source.connect(filter).connect(analyser);
-
-        const meter = mode.startsWith("input-") ? new Float32Array(analyser.fftSize) : null;
-        function readLevel() {
-          if (!meter) return;
-          analyser.getFloatTimeDomainData(meter);
-          let peak = 0;
-          for (const sample of meter) peak = Math.max(peak,Math.abs(sample));
-          onLevel(peak);
-        }
-        function attackAnalyser() {
-          const attacks = audio.createAnalyser();
-          attacks.fftSize = 1024;
-          attacks.smoothingTimeConstant = 0;
-          filter.connect(attacks);
-          return attacks;
-        }
-
-        if (chordMode) {
-          analyser.smoothingTimeConstant = 0;
-          const spectrum = new Float32Array(analyser.frequencyBinCount);
-          const identify = ChordListener.create(audio.sampleRate, analyser.fftSize);
-          if (timed) {
-            const attacks = attackAnalyser();
-            const levels = new Float32Array(attacks.frequencyBinCount);
-            const tracker = ChordChanges.tracker(audio.sampleRate,attacks.fftSize);
-            let lastSpectrum = -Infinity;
-            timer = setInterval(() => {
-              const time = audio.currentTime;
-              attacks.getFloatFrequencyData(levels);
-              tracker.listen(time,levels);
-              if (time - lastSpectrum < 0.045) return;
-              lastSpectrum = time;
-              analyser.getFloatFrequencyData(spectrum);
-              const attack = tracker.identify(time,identify(spectrum));
-              if (attack) onPitch(attack);
-            }, 17);
-          } else {
-            let previous = null, consecutive = 0;
-            timer = setInterval(() => {
-              readLevel();
-              analyser.getFloatFrequencyData(spectrum);
-              const chord = identify(spectrum);
-              consecutive = chord === previous ? consecutive + 1 : 1;
-              previous = chord;
-              if (consecutive < 3) return;
-              state.reading = chord ? {chord} : null;
-              onPitch(state.reading);
-            }, 85);
-          }
-        } else {
-          const frame = new Float32Array(analyser.fftSize);
-          const detect = createDetector(audio.sampleRate, frame.length);
-          if (mode === "score" || mode === "input-note") {
-            const attacks = attackAnalyser();
-            const levels = new Float32Array(attacks.frequencyBinCount);
-            const tracker = ChordChanges.createAttackTracker(audio.sampleRate,attacks.fftSize,{
-              minimumAge:frame.length/audio.sampleRate*0.86,repeats:2,riseRatio:1.55,
-            });
-            let lastRead = -Infinity;
-            timer = setInterval(() => {
-              const time = audio.currentTime;
-              attacks.getFloatFrequencyData(levels);
-              tracker.listen(time,levels);
-              if (time-lastRead < 0.029) return;
-              lastRead = time;
-              readLevel();
-              analyser.getFloatTimeDomainData(frame);
-              const hz = detect(frame);
-              const pitch = hz ? describe(hz) : null;
-              const hit = tracker.identify(time,pitch?.midi ?? null);
-              if (hit && pitch) onPitch({...pitch,time:hit.time});
-            },16);
-          } else timer = setInterval(() => {
-            analyser.getFloatTimeDomainData(frame);
-            const hz = detect(frame);
-            if (hz) {
-              misses = 0;
-              if (recent.length && Math.abs(Math.log2(hz / recent.at(-1))) * 1200 > 105) recent = [];
-              recent.push(hz);
-              if (recent.length > 3) recent.shift();
-              if (recent.length >= 2) {
-                const sorted = [...recent].sort((a, b) => a - b);
-                state.reading = describe(sorted.length === 2 ? Math.sqrt(sorted[0] * sorted[1]) : sorted[1]);
-                onPitch(state.reading);
-              }
-            } else if (++misses >= 3 && (recent.length || state.reading)) {
-              recent = [];
-              state.reading = null;
-              onPitch(null);
-            }
-          }, 55);
-        }
+        context = audio;
+        attachDetector();
 
         for (const track of stream.getAudioTracks()) {
           track.addEventListener("ended", () => {
@@ -374,7 +401,7 @@ window.Tuner = (() => {
       else onState();
     }
 
-    return {state, start, stop, select, discover};
+    return {state, start, stop, select, discover, setMode};
   }
 
   return {describe, nameOf, createDetector, create};

@@ -122,7 +122,7 @@ function stopReadingPractice(message="") {
   Object.assign(scorePractice,{run:null,message});
   cancelAnimationFrame(run.frame);
   if(run.timed) silence();
-  if(tuner.state.mode==="score" && ["loading","listening"].includes(tuner.state.phase)) tuner.stop();
+  if(tuner.state.mode==="score") tuner.setMode(null);
 }
 function finishReadingPractice(report) {
   scorePractice.report=report;
@@ -132,16 +132,15 @@ function finishReadingPractice(report) {
 }
 async function startReadingPractice(timed) {
   if(scorePractice.run) return;
-  if(tuner.state.finding) {toast("Дождись завершения поиска аудиовходов.");return;}
+  if(!requireInput()) return;
   if(timed && (progress.muted || !progress.volume)) {toast("Включи звук, чтобы услышать отсчёт.");return;}
   metronome.stop(); stopLessonPlayback(); silence();
   const piece=practicePiece(),source=practiceSource();
   const entries=Staff.performance(piece),targets=entries.filter(event=>event.pitch!==null && !event.tiedFrom);
   if(!targets.length) {toast("В этом фрагменте нет новых атак. Выбери другой.");return;}
-  const run={timed,targets,note:0,mistakes:0,attacks:[],status:"Ожидаю доступ к аудиовходу…",highlight:-1,ready:false};
+  const run={timed,targets,note:0,mistakes:0,attacks:[],status:"Готовлю проверку…",highlight:-1,ready:false};
   Object.assign(scorePractice,{run,report:null,message:""});
   render();
-  await tuner.start(tuner.state.device,"score");
   if(scorePractice.run!==run) return;
   if(tuner.state.phase!=="listening") {stopReadingPractice(tuner.state.error);render();return;}
   if(!timed) {run.ready=true;paintReadingPractice(targets[0],"Сыграй выделенную ноту · 1 из "+targets.length);return;}

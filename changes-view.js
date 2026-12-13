@@ -40,7 +40,7 @@ function changesPage() {
     ${!busy ? `<div class="changes-options">${btn("changes-example","Послушать круг",{cls:"button subtle",symbol:"sound"})}
       <label><input id="changes-auto" type="checkbox" ${progress.changeAutoTempo ? "checked" : ""}> Прибавлять 5 уд/мин после чистого раунда</label></div>` : ""}
     <p id="changes-status" class="tuner-status${message ? " has-error" : ""}" role="status">${message ||
-      (phase === "opening" ? "Ожидаю доступ к аудиовходу…" : busy ? "" : "Для проверки подойдёт чистый звук. Если используешь микрофон, слушай щелчки в наушниках.")}</p>
+      (busy ? "" : "Для проверки подойдёт чистый звук. Если используешь микрофон, слушай щелчки в наушниках.")}</p>
     ${!busy && !pair && best ? `<p class="changes-best">Лучший темп с результатом 4 из 4 · <b>${best} уд/мин</b></p>` : ""}
     ${!busy ? `<details class="chord-help"><summary>Аппликатуры этой последовательности</summary><div class="changes-grips">${[...new Set(chords)].map(name => `<section><h3>${name}</h3>${chordHint(name)}</section>`).join("")}</div></details>` : ""}
     ${report ? changesReport(chords,report) : ""}
@@ -98,29 +98,19 @@ function stopChanges(message = "") {
   if (drill.phase === "idle") return;
   Object.assign(drill,{phase:"idle",take:null,bar:-1,beat:-1,message});
   changesClock.stop();
-  if (tuner.state.mode === "changes" && ["loading","listening"].includes(tuner.state.phase)) tuner.stop();
+  if (tuner.state.mode === "changes") tuner.setMode(null);
 }
 
 async function startChanges(listen) {
   const drill = changePractice;
-  if (drill.phase !== "idle" || tuner.state.finding) return;
+  if (drill.phase !== "idle" || (listen && !requireInput())) return;
   metronome.stop();
   silence();
   const chords = changesChords();
   const take = {listen,attacks:[],start:Infinity,correction:inputOffset()/1000};
-  Object.assign(drill,{take,phase:listen ? "opening" : "playing",report:null,message:""});
+  Object.assign(drill,{take,phase:"playing",report:null,message:""});
   render();
-  if (listen) {
-    await tuner.start(tuner.state.device,"changes");
-    if (drill.take !== take) return;
-    if (tuner.state.phase !== "listening") {
-      stopChanges(tuner.state.error);
-      render({preserve:true});
-      return;
-    }
-  }
-  drill.phase = "playing";
-  render();
+  if (drill.take !== take) return;
   main.querySelector('[data-action="changes-stop"]')?.focus({preventScroll:true});
   try {
     const start = await changesClock.start({

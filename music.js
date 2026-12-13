@@ -161,11 +161,18 @@ window.Music = (() => {
     return {start,origin,context};
   }
 
+  function answerSignal(correct) {
+    if (!volume || audio?.state !== "running") return;
+    const start = audio.currentTime+.006;
+    const tones = correct ? [76,83] : [58,53];
+    tones.forEach((note,i) => queueNote(note,start+i*.087,.16,false,2));
+  }
+
   function silence() {
     generation++;
     for (const voice of voices) voice.stop();
     voices.clear();
   }
 
-  return { roots, scales, chords, intervals, openStrings, pc, spelling, notation, ascendingScale, chordNotes, chordSpellings, sameClasses, play, playScore, silence, ready, clickAt, setVolume };
+  return { roots, scales, chords, intervals, openStrings, pc, spelling, notation, ascendingScale, chordNotes, chordSpellings, sameClasses, play, playScore, answerSignal, silence, ready, clickAt, setVolume };
 })();

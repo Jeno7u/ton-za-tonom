@@ -103,14 +103,11 @@ function stopInputTest(message = "", keepProposal = true) {
   }
   Object.assign(inputCheck,{test:null,calibration:null,message,heard:""});
   if (!keepProposal) Object.assign(inputCheck,{proposal:null,timingMessage:""});
-  if (test && ["loading","listening"].includes(tuner.state.phase)) tuner.stop();
+  if (test) tuner.setMode(null);
 }
 
 async function startInputTest(test, calibrate = false) {
-  if (tuner.state.finding) {
-    toast("Дождись завершения поиска аудиовходов.");
-    return;
-  }
+  if (!requireInput()) return;
   if (calibrate && (progress.muted || !progress.volume)) {
     toast("Включи звук, чтобы услышать отсчёт.");
     return;
@@ -119,11 +116,10 @@ async function startInputTest(test, calibrate = false) {
   stopLessonPlayback();
   metronome.stop();
   silence();
-  const run = calibrate ? {attacks:[],status:"Ожидаю доступ к аудиовходу…",ready:false} : null;
+  const run = calibrate ? {attacks:[],status:"Готовлю отсчёт…",ready:false} : null;
   Object.assign(inputCheck,{test,calibration:run,message:""});
   if (run) Object.assign(inputCheck,{proposal:null,timingMessage:""});
   render();
-  await tuner.start(tuner.state.device,test === "chord" ? "input-chord" : "input-note");
   if (!run || inputCheck.calibration !== run || tuner.state.phase !== "listening") return;
   try {
     const beat = 60/65;
